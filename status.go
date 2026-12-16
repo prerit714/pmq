@@ -4,7 +4,9 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
+	"io/fs"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -42,11 +44,18 @@ type Status struct {
 
 func readStatus(dir string) (Status, bool) {
 	var s Status
-	data, err := os.ReadFile(filepath.Join(dir, statusName))
-	if err != nil || json.Unmarshal(data, &s) != nil {
-		return s, false
+	// On Windows the file cannot be opened for the instant the daemon is
+	// replacing it, so a failure is only believed after a few tries.
+	for try := 0; ; try++ {
+		data, err := os.ReadFile(filepath.Join(dir, statusName))
+		if err == nil && json.Unmarshal(data, &s) == nil {
+			return s, true
+		}
+		if errors.Is(err, fs.ErrNotExist) || try == 4 {
+			return Status{}, false
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	return s, true
 }
 
 // alive reports whether the daemon that wrote s is still serving.

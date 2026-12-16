@@ -128,6 +128,12 @@ func (b *bus) read(name string) string {
 func (b *bus) outbox() []Result {
 	b.t.Helper()
 	data, err := os.ReadFile(b.path(outboxName))
+	// On Windows the file cannot be opened for the instant a clean is moving
+	// it to the archive. A caller polls again; so does this.
+	for try := 0; err != nil && !os.IsNotExist(err) && try < 20; try++ {
+		time.Sleep(5 * time.Millisecond)
+		data, err = os.ReadFile(b.path(outboxName))
+	}
 	if err != nil {
 		if os.IsNotExist(err) {
 			return nil
