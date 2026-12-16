@@ -1,5 +1,5 @@
-// cmdbus runs shell commands requested through a JSONL file and appends their
-// results to another. See README.md, or run `cmdbus docs`.
+// pmq runs shell commands requested through a JSONL file and appends their
+// results to another. See README.md, or run `pmq docs`.
 package main
 
 import (
@@ -13,16 +13,16 @@ import (
 	"time"
 )
 
-// docs is the complete documentation, printed by `cmdbus docs`.
+// docs is the complete documentation, printed by `pmq docs`.
 //
 //go:embed README.md
 var docs string
 
 func main() {
-	dir := flag.String("dir", ".cmdbus", "directory holding inbox.jsonl, outbox.jsonl and cmdbus.log")
+	dir := flag.String("dir", ".pmq", "directory holding inbox.jsonl, outbox.jsonl and pmq.log")
 	timeout := flag.Duration("timeout", 5*time.Minute, "time limit per command")
 	flag.Usage = func() {
-		fmt.Fprintln(flag.CommandLine.Output(), "usage:\n  cmdbus [-dir .cmdbus] [-timeout 5m]   run the daemon in the foreground (Ctrl-C stops it)\n  cmdbus docs                           print the complete documentation (markdown)\n\nflags:")
+		fmt.Fprintln(flag.CommandLine.Output(), "usage:\n  pmq [-dir .pmq] [-timeout 5m]   run the daemon in the foreground (Ctrl-C stops it)\n  pmq docs                           print the complete documentation (markdown)\n\nflags:")
 		flag.PrintDefaults()
 	}
 	flag.Parse()
@@ -38,7 +38,7 @@ func main() {
 
 	logger, logFile, err := newLogger(*dir, os.Stderr)
 	if err != nil {
-		fmt.Fprintln(os.Stderr, "cmdbus:", err)
+		fmt.Fprintln(os.Stderr, "pmq:", err)
 		os.Exit(1)
 	}
 	defer logFile.Close()

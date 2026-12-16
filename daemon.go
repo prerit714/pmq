@@ -33,7 +33,7 @@ import (
 const (
 	inboxName  = "inbox.jsonl"
 	outboxName = "outbox.jsonl"
-	logName    = "cmdbus.log"
+	logName    = "pmq.log"
 )
 
 // Values of the "status" field in the outbox. Every id gets statusStarted
@@ -82,7 +82,7 @@ type Config struct {
 }
 
 // newLogger returns a JSON logger that writes to w and appends to
-// <dir>/cmdbus.log, so a running daemon can be followed with tail -f.
+// <dir>/pmq.log, so a running daemon can be followed with tail -f.
 func newLogger(dir string, w io.Writer) (*slog.Logger, io.Closer, error) {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return nil, nil, err
@@ -187,7 +187,7 @@ func (d *daemon) openOutbox() error {
 		if last[id] != statusStarted {
 			continue
 		}
-		res := Result{ID: id, Status: statusInterrupted, Exit: -1, Output: "cmdbus: daemon stopped while this command was running; it was not re-run\n"}
+		res := Result{ID: id, Status: statusInterrupted, Exit: -1, Output: "pmq: daemon stopped while this command was running; it was not re-run\n"}
 		if err := d.appendOutbox(&res); err != nil {
 			return err
 		}
@@ -289,7 +289,7 @@ func (d *daemon) execute(ctx context.Context, req Request) error {
 	// expired, ...) would otherwise be invisible to the requester.
 	var exitErr *exec.ExitError
 	if runErr != nil && !errors.As(runErr, &exitErr) {
-		fmt.Fprintf(&out.buf, "cmdbus: %v\n", runErr)
+		fmt.Fprintf(&out.buf, "pmq: %v\n", runErr)
 	}
 	res.Output = strings.ToValidUTF8(out.buf.String(), "�")
 	res.DurationMS = time.Since(start).Milliseconds()

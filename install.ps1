@@ -1,14 +1,14 @@
-# Install cmdbus on Windows: clone (or update) the source, build it, put it on
+# Install pmq on Windows: clone (or update) the source, build it, put it on
 # your user PATH.
 #
 #   powershell -ExecutionPolicy Bypass -File install.ps1
-#   irm https://raw.githubusercontent.com/prerit714/cmdbus/master/install.ps1 | iex
+#   irm https://raw.githubusercontent.com/prerit714/pmq/master/install.ps1 | iex
 #
 # Override any of these with environment variables:
 #
-#   CMDBUS_REPO  git URL to clone       (default: https://github.com/prerit714/cmdbus.git)
-#   CMDBUS_SRC   where the source goes  (default: %LOCALAPPDATA%\cmdbus\src)
-#   CMDBUS_BIN   where the binary goes  (default: %LOCALAPPDATA%\cmdbus\bin)
+#   PMQ_REPO  git URL to clone       (default: https://github.com/prerit714/pmq.git)
+#   PMQ_SRC   where the source goes  (default: %LOCALAPPDATA%\pmq\src)
+#   PMQ_BIN   where the binary goes  (default: %LOCALAPPDATA%\pmq\bin)
 #
 # On Linux and macOS use install.sh instead.
 
@@ -16,9 +16,9 @@ $ErrorActionPreference = 'Stop'
 
 if (-not $env:LOCALAPPDATA) { throw 'install.ps1 is for Windows; on Linux and macOS run install.sh' }
 
-$Repo = if ($env:CMDBUS_REPO) { $env:CMDBUS_REPO } else { 'https://github.com/prerit714/cmdbus.git' }
-$Src  = if ($env:CMDBUS_SRC)  { $env:CMDBUS_SRC }  else { Join-Path $env:LOCALAPPDATA 'cmdbus\src' }
-$Bin  = if ($env:CMDBUS_BIN)  { $env:CMDBUS_BIN }  else { Join-Path $env:LOCALAPPDATA 'cmdbus\bin' }
+$Repo = if ($env:PMQ_REPO) { $env:PMQ_REPO } else { 'https://github.com/prerit714/pmq.git' }
+$Src  = if ($env:PMQ_SRC)  { $env:PMQ_SRC }  else { Join-Path $env:LOCALAPPDATA 'pmq\src' }
+$Bin  = if ($env:PMQ_BIN)  { $env:PMQ_BIN }  else { Join-Path $env:LOCALAPPDATA 'pmq\bin' }
 
 foreach ($tool in 'git', 'go') {
     if (-not (Get-Command $tool -ErrorAction SilentlyContinue)) { throw "'$tool' is required but was not found" }
@@ -42,7 +42,7 @@ if (Test-Path (Join-Path $Src '.git')) {
 }
 
 # 2. Build the single binary.
-$Exe = Join-Path $Bin 'cmdbus.exe'
+$Exe = Join-Path $Bin 'pmq.exe'
 Write-Host "==> building $Exe"
 New-Item -ItemType Directory -Force -Path $Bin | Out-Null
 Push-Location $Src
@@ -60,4 +60,4 @@ if ($Entries -contains $Bin) {
 # Make it usable in this session too.
 if (($env:Path -split ';') -notcontains $Bin) { $env:Path = "$env:Path;$Bin" }
 
-Write-Host '==> installed. Try:  cmdbus -h   |   cmdbus docs'
+Write-Host '==> installed. Try:  pmq -h   |   pmq docs'

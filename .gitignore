@@ -1,2 +1,5 @@
-/cmdbus
+/pmq
+/pmq.exe
+.pmq/
+/cmdbus.exe
 .cmdbus/

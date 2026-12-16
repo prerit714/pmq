@@ -1,25 +1,25 @@
-# cmdbus
+# pmq
 
 Run commands on your host machine from a sandbox that can only touch files.
 
 AI desktop apps (Claude, ChatGPT, …) work on your repository inside a Linux sandbox. The
 sandbox can read and write the repo's files, but it cannot reach your real toolchain, your
-Docker daemon, your devices or your network. `cmdbus` bridges that gap with nothing but two
+Docker daemon, your devices or your network. `pmq` bridges that gap with nothing but two
 files in the shared folder:
 
 ```
         sandbox                     shared repo folder                     host
   ┌────────────────┐   append   ┌──────────────────────┐    poll    ┌────────────────┐
-  │  AI assistant  │ ─────────▶ │ .cmdbus/inbox.jsonl  │ ─────────▶ │                │
-  │                │            │                      │            │     cmdbus     │
-  │                │ ◀───────── │ .cmdbus/outbox.jsonl │ ◀───────── │    (sh -c)     │
+  │  AI assistant  │ ─────────▶ │ .pmq/inbox.jsonl  │ ─────────▶ │                │
+  │                │            │                      │            │     pmq     │
+  │                │ ◀───────── │ .pmq/outbox.jsonl │ ◀───────── │    (sh -c)     │
   └────────────────┘    read    └──────────────────────┘   append   └────────────────┘
 ```
 
 Every request gets exactly one result, matched by `id`. One Go binary, standard library
 only, no database, no network, no background service.
 
-> **Security.** cmdbus executes whatever is written to the inbox, with your user's
+> **Security.** pmq executes whatever is written to the inbox, with your user's
 > permissions. It is a deliberate hole in the sandbox. Only run it against a folder shared
 > with a sandbox you would trust with your shell, and stop it (Ctrl-C) when you are done.
 
@@ -31,37 +31,37 @@ They need `git` and Go 1.21+.
 Linux / macOS:
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/prerit714/cmdbus/master/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/prerit714/pmq/master/install.sh | sh
 ```
 
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/prerit714/cmdbus/master/install.ps1 | iex
+irm https://raw.githubusercontent.com/prerit714/pmq/master/install.ps1 | iex
 ```
 
 Or, from a checkout: `sh install.sh` / `powershell -ExecutionPolicy Bypass -File install.ps1`.
 
 |               | source                         | binary                         | PATH is added to                          |
 |---------------|--------------------------------|--------------------------------|-------------------------------------------|
-| `install.sh`  | `~/.local/share/cmdbus`        | `~/.local/bin/cmdbus`          | `~/.bashrc`, `~/.zshrc`, fish config or `~/.profile` |
-| `install.ps1` | `%LOCALAPPDATA%\cmdbus\src`    | `%LOCALAPPDATA%\cmdbus\bin`    | the user `Path` environment variable      |
+| `install.sh`  | `~/.local/share/pmq`        | `~/.local/bin/pmq`          | `~/.bashrc`, `~/.zshrc`, fish config or `~/.profile` |
+| `install.ps1` | `%LOCALAPPDATA%\pmq\src`    | `%LOCALAPPDATA%\pmq\bin`    | the user `Path` environment variable      |
 
-Override with `CMDBUS_REPO`, `CMDBUS_SRC` and `CMDBUS_BIN`. Running a script again updates
-the clone and rebuilds. To build by hand instead: `go build -o cmdbus .`
+Override with `PMQ_REPO`, `PMQ_SRC` and `PMQ_BIN`. Running a script again updates
+the clone and rebuilds. To build by hand instead: `go build -o pmq .`
 
 ## Quick start
 
 ```sh
 cd /path/to/your/repo
-cmdbus                        # runs in the foreground; Ctrl-C stops it
+pmq                        # runs in the foreground; Ctrl-C stops it
 ```
 
 From anywhere that can see the folder (the sandbox, or a second terminal):
 
 ```sh
-echo '{"id":"t1","cmd":"uname -a; exit 3"}' >> .cmdbus/inbox.jsonl
-cat .cmdbus/outbox.jsonl
+echo '{"id":"t1","cmd":"uname -a; exit 3"}' >> .pmq/inbox.jsonl
+cat .pmq/outbox.jsonl
 ```
 
 ```json
@@ -69,32 +69,32 @@ cat .cmdbus/outbox.jsonl
 {"id":"t1","status":"failed","exit":3,"duration_ms":2,"output":"Linux host 7.0.0 ...\n","truncated":false,"time":"2026-09-20T16:59:07Z"}
 ```
 
-Add `.cmdbus/` to the repo's `.gitignore`.
+Add `.pmq/` to the repo's `.gitignore`.
 
 ### Options
 
 | flag       | default   | meaning                                                   |
 |------------|-----------|-----------------------------------------------------------|
-| `-dir`     | `.cmdbus` | folder holding `inbox.jsonl`, `outbox.jsonl`, `cmdbus.log` |
+| `-dir`     | `.pmq` | folder holding `inbox.jsonl`, `outbox.jsonl`, `pmq.log` |
 | `-timeout` | `5m`      | time limit per command                                    |
 
 Commands run with `sh -c` (on Windows: `powershell -NoProfile -NonInteractive`) in the
-directory cmdbus was started from. The folder and files are created on start if missing.
+directory pmq was started from. The folder and files are created on start if missing.
 
 ### Exporting this documentation
 
 The binary carries this whole document. Print it, or write it where the AI can read it:
 
 ```sh
-cmdbus docs                   # markdown on stdout
-cmdbus docs > CMDBUS.md
+pmq docs                   # markdown on stdout
+pmq docs > PMQ.md
 ```
 
 ## Protocol
 
 *This section is self-contained — paste it into the AI's instructions.*
 
-To run a command on the host, append **one line** to `.cmdbus/inbox.jsonl`:
+To run a command on the host, append **one line** to `.pmq/inbox.jsonl`:
 
 ```json
 {"id":"build-1","cmd":"go test ./..."}
@@ -102,11 +102,11 @@ To run a command on the host, append **one line** to `.cmdbus/inbox.jsonl`:
 
 - `id` — any string you have not used before. A reused id is ignored.
 - `cmd` — a shell command for the host's shell (`sh` on Linux/macOS, PowerShell on
-  Windows), run from the directory cmdbus was started in — normally the repository root.
+  Windows), run from the directory pmq was started in — normally the repository root.
 - The line must be valid JSON and must end with a newline.
 - Never write to `outbox.jsonl`.
 
-Then re-read `.cmdbus/outbox.jsonl` until it contains a line with your `id` whose `status`
+Then re-read `.pmq/outbox.jsonl` until it contains a line with your `id` whose `status`
 is not `started`. That line is the result:
 
 ```json
@@ -126,7 +126,7 @@ is not `started`. That line is the result:
 - Requests run one at a time, in the order they appear in the inbox.
 - To retry a command, send it again under a new `id`.
 - If no `started` line appears within a few seconds, the daemon is not running — ask the
-  user to start `cmdbus` on the host.
+  user to start `pmq` on the host.
 
 ## Guarantees
 
@@ -159,10 +159,10 @@ is not `started`. That line is the result:
 
 ## Logs
 
-Structured JSON, one event per line, on stderr and appended to `<dir>/cmdbus.log`:
+Structured JSON, one event per line, on stderr and appended to `<dir>/pmq.log`:
 
 ```sh
-tail -f .cmdbus/cmdbus.log | jq
+tail -f .pmq/pmq.log | jq
 ```
 
 | `msg`                   | fields                                                                  |
@@ -182,7 +182,7 @@ tail -f .cmdbus/cmdbus.log | jq
 - Commands get no stdin and no TTY; interactive programs will not work.
 - One command at a time. A long-running command blocks the ones behind it until it
   finishes or hits `-timeout`.
-- The inbox and outbox grow forever. Stop the daemon and delete `.cmdbus/` to start fresh.
+- The inbox and outbox grow forever. Stop the daemon and delete `.pmq/` to start fresh.
 - A command that leaves a background process holding its stdout is given 2 s after the
   shell exits, then reported with the output collected so far.
 
