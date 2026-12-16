@@ -14,7 +14,7 @@ func TestDocsAreTheWholeReadme(t *testing.T) {
 	if docs != string(readme) {
 		t.Fatal("embedded docs differ from README.md")
 	}
-	for _, section := range []string{"## Install", "## Protocol", "## Guarantees", "## Logs", "pmq docs"} {
+	for _, section := range []string{"## Install", "## The TUI", "## Protocol", "## Guarantees", "## Files", "## Logs", "## Limits", "pmq docs"} {
 		if !strings.Contains(docs, section) {
 			t.Errorf("docs lack %q", section)
 		}

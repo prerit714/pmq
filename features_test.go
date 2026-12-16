@@ -621,3 +621,27 @@ func TestPrettyLogLine(t *testing.T) {
 		t.Fatalf("coloured line: %q", c)
 	}
 }
+
+func TestApprovalPromptOnTerminal(t *testing.T) {
+	b := newBus(t)
+	counter := b.path("counter")
+	b.cfg.Approve = true
+	var prompt syncBuffer
+	// The operator answers yes to the first question and anything else to the second.
+	b.cfg.OnEvent = approveOnTerminal(strings.NewReader("y\n"), &prompt, b.actions)
+	b.start()
+	b.request("first", "echo first >> "+counter)
+	if r := b.wait("first", ""); r.Status != statusDone {
+		t.Fatalf("approved: %+v", r)
+	}
+	b.request("second", "echo second >> "+counter)
+	if r := b.wait("second", ""); r.Status != statusRejected {
+		t.Fatalf("unanswered: %+v", r)
+	}
+	if got := b.read("counter"); got != "first\n" {
+		t.Fatalf("counter = %q", got)
+	}
+	if p := prompt.String(); !strings.Contains(p, `approve "first"?  echo first >> `) || !strings.Contains(p, "[y/N]") {
+		t.Fatalf("prompt: %q", p)
+	}
+}
