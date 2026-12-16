@@ -20,15 +20,13 @@ var (
 	colCyan   = lipgloss.Color("6")
 	colGrey   = lipgloss.Color("8")
 
-	styleTitle  = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(colCyan).Padding(0, 1)
 	styleDim    = lipgloss.NewStyle().Foreground(colGrey)
 	styleBold   = lipgloss.NewStyle().Bold(true)
 	styleWarn   = lipgloss.NewStyle().Bold(true).Foreground(lipgloss.Color("0")).Background(colYellow).Padding(0, 1)
 	styleSel    = lipgloss.NewStyle().Reverse(true)
-	styleBox    = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colGrey)
-	styleBoxOn  = lipgloss.NewStyle().Border(lipgloss.RoundedBorder()).BorderForeground(colCyan)
+	styleEdge   = lipgloss.NewStyle().Foreground(colGrey)
+	styleEdgeOn = lipgloss.NewStyle().Foreground(colCyan).Bold(true)
 	styleKey    = lipgloss.NewStyle().Foreground(colCyan)
-	styleTabOn  = lipgloss.NewStyle().Bold(true).Underline(true)
 	styleNotice = lipgloss.NewStyle().Foreground(colYellow)
 )
 
@@ -101,208 +99,395 @@ func fit(s string, w int) string {
 	return s
 }
 
-// Sizes of the two panes, borders included.
-func (m *tuiModel) panes() (leftW, rightW, bodyH int) {
-	bodyH = max(m.height-3, 3) // header, note line, key line
-	leftW = max(min(m.width*2/5, 64), 24)
-	leftW = min(leftW, max(m.width-20, 0))
-	return leftW, m.width - leftW, bodyH
+func uptime(d time.Duration) string {
+	if d < time.Minute {
+		return fmt.Sprintf("%ds", int(d.Seconds()))
+	}
+	return short(d)
 }
 
-// layout sizes the scrolling views to the window.
-func (m *tuiModel) layout() {
-	_, rightW, bodyH := m.panes()
-	m.out.SetWidth(max(rightW-2, 1))
-	m.out.SetHeight(max(bodyH-2-2, 1)) // borders, then title and command lines
-	m.evView.SetWidth(max(m.width-2, 1))
-	m.evView.SetHeight(max(bodyH-2, 1))
-	m.input.SetWidth(20)
+// jobTitle is the heading of the main view for a request.
+func jobTitle(j JobInfo) string {
+	bits := []string{styleBold.Render(j.ID), statusStyle(j.Status).Render(j.Status)}
+	if isFinal(j.Status) && j.Kind == "cmd" && j.Status != statusDone {
+		bits = append(bits, fmt.Sprintf("exit %d", j.Exit))
+	}
+	if d := jobDuration(j); d != "" {
+		bits = append(bits, d)
+	}
+	if j.Bg {
+		bits = append(bits, "background")
+	}
+	return strings.Join(bits, styleDim.Render(" · "))
 }
+
+// --- layout ---
+
+const (
+	minWidth  = 30
+	minHeight = 10 // nine rows of panels and the bottom line
+)
+
+// layout decides where everything goes: the side panels, the main view, and
+// how many rows each can show. Views that are not drawn get an empty rect.
+func (m *tuiModel) layout() {
+	W, H := m.width, m.height-1
+	m.rects, m.rows, m.mainAt = [panelCount]rect{}, [panelCount]int{}, rect{}
+	if W < minWidth || m.height < minHeight {
+		return
+	}
+	wide := W >= 80
+	// The Status panel is two fixed lines; its substance is in the main view.
+	onMain := m.inMain || m.panel == panelStatus
+	side, main := true, true
+	if m.zoom == zoomFull || (!wide && H < 22) {
+		side, main = !onMain, onMain
+	}
+	var sideR, mainR rect
+	switch {
+	case side && main && wide:
+		lw := max(28, min(48, W/3))
+		if m.zoom == zoomHalf {
+			lw = W / 2
+			if onMain {
+				lw = max(20, W/5)
+			}
+		}
+		sideR, mainR = rect{0, 0, lw, H}, rect{lw, 0, W - lw, H}
+	case side && main: // too narrow for two columns: one above the other
+		sh := H / 2
+		if m.zoom == zoomHalf && onMain {
+			sh = max(9, H/3)
+		}
+		sideR, mainR = rect{0, 0, W, sh}, rect{0, sh, W, H - sh}
+	case side:
+		sideR = rect{0, 0, W, H}
+	default:
+		mainR = rect{0, 0, W, H}
+	}
+	if side {
+		m.layoutSide(sideR)
+	}
+	if main {
+		m.mainAt = mainR
+		m.out.SetWidth(max(mainR.w-2, 1))
+		m.out.SetHeight(max(mainR.h-3, 1)) // borders and the line under the title
+	}
+}
+
+// layoutSide stacks the panels in r. The focused list gets the spare rows.
+func (m *tuiModel) layoutSide(r rect) {
+	var hs [panelCount]int
+	lists := []int{panelQueue, panelHistory, panelEvents}
+	focused := m.panel != panelStatus
+	switch {
+	case m.zoom == zoomFull && focused:
+		hs[m.panel] = r.h
+	default:
+		rest := r.h
+		if r.h >= 13 {
+			hs[panelStatus] = 4
+			rest -= 4
+		}
+		small := max(3, rest/5)
+		if !focused || rest-2*small < 3 {
+			small = rest / 3
+		}
+		for _, p := range lists {
+			hs[p] = small
+		}
+		big := panelEvents // rounding goes to the last one
+		if focused {
+			big = m.panel
+		}
+		hs[big] = rest - 2*small
+	}
+	y := r.y
+	for p, h := range hs {
+		if h > 0 {
+			m.rects[p] = rect{r.x, y, r.w, h}
+			m.rows[p] = h - 2
+			y += h
+		}
+	}
+}
+
+// --- drawing ---
 
 func (m *tuiModel) View() tea.View {
 	v := tea.NewView(m.render())
 	v.AltScreen = true
+	v.MouseMode = tea.MouseModeCellMotion
 	v.WindowTitle = "pmq"
 	return v
 }
 
+// box draws a bordered box of exactly w by h cells, with a title in its top
+// edge and a note in its bottom edge.
+func box(title, foot string, body []string, w, h int, on bool) []string {
+	edge := styleEdge
+	if on {
+		edge = styleEdgeOn
+	}
+	inner := w - 2
+	title = ansi.Truncate(title, max(inner-2, 0), "…")
+	foot = ansi.Truncate(foot, max(inner-2, 0), "…")
+	lines := make([]string, 0, h)
+	top := edge.Render("╭─") + title + edge.Render(strings.Repeat("─", max(inner-1-lipgloss.Width(title), 0))+"╮")
+	lines = append(lines, top)
+	for i := 0; i < h-2; i++ {
+		line := ""
+		if i < len(body) {
+			line = body[i]
+		}
+		lines = append(lines, edge.Render("│")+fit(line, inner)+edge.Render("│"))
+	}
+	bottom := edge.Render("╰"+strings.Repeat("─", max(inner-1-lipgloss.Width(foot), 0))) + foot + edge.Render("─╯")
+	return append(lines, bottom)
+}
+
 func (m *tuiModel) render() string {
-	if m.width < 30 || m.height < 8 {
-		return "pmq: the window is too small"
+	W, H := m.width, m.height-1
+	if W < minWidth || m.height < minHeight {
+		lines := make([]string, max(m.height, 1))
+		for i := range lines {
+			lines[i] = fit("", W)
+		}
+		lines[0] = fit("pmq: the window is too small", W)
+		return strings.Join(lines, "\n")
 	}
-	_, _, bodyH := m.panes()
-	var body string
+	var side, main []string
+	for p := 0; p < panelCount; p++ {
+		if m.rects[p].h > 0 {
+			side = append(side, m.panelBox(p)...)
+		}
+	}
+	if m.mainAt.h > 0 {
+		main = m.mainBox()
+	}
+	var lines []string
 	switch {
-	case m.help:
-		body = m.renderHelp(bodyH)
-	case m.tab == tabEvents:
-		body = styleBoxOn.Width(m.width).Height(bodyH).Render(m.evView.View())
+	case len(side) > 0 && len(main) > 0 && m.mainAt.x > 0:
+		for i := 0; i < H; i++ {
+			lines = append(lines, side[i]+main[i])
+		}
 	default:
-		body = m.renderJobs()
+		lines = append(side, main...)
 	}
-	return strings.Join([]string{m.renderHeader(), body, m.renderNote(), m.renderKeys()}, "\n")
+	lines = append(lines, m.bottomLine())
+	if m.popup != nil {
+		lines = m.overlay(lines)
+	}
+	return strings.Join(lines, "\n")
 }
 
-func (m *tuiModel) renderHeader() string {
-	parts := []string{styleTitle.Render("pmq")}
-	if m.state.Approve {
-		parts = append(parts, styleWarn.Render("APPROVE"))
+func (m *tuiModel) panelBox(p int) []string {
+	r := m.rects[p]
+	on := m.panel == p && !m.inMain
+	title := fmt.Sprintf("[%d] %s", p+1, panelNames[p])
+	if on {
+		title = styleEdgeOn.Render(title)
 	}
-	if m.state.Paused {
-		parts = append(parts, styleWarn.Render("PAUSED"))
+	inner := r.w - 2
+	var body []string
+	foot := ""
+	cur, n := m.cursor(p), m.length(p)
+	if n > 0 {
+		foot = fmt.Sprintf("%d of %d", cur+1, n)
 	}
-	count := func(label string, style lipgloss.Style, statuses ...string) {
-		if n := m.count(statuses...); n > 0 {
-			parts = append(parts, style.Render(fmt.Sprintf("%d %s", n, label)))
+	mark := func(line string, selected bool) string {
+		switch {
+		case selected && on:
+			return styleSel.Render(ansi.Strip(fit(line, inner)))
+		case selected:
+			return styleBold.Render(ansi.Strip(fit(line, inner)))
+		}
+		return line
+	}
+	switch p {
+	case panelStatus:
+		state := statusStyle(statusDone).Render("● serving")
+		if m.state.Paused {
+			state = styleWarn.Render("PAUSED")
+		}
+		if m.state.Approve {
+			state += " " + styleWarn.Render("APPROVE")
+		}
+		body = append(body, state+styleDim.Render(fmt.Sprintf("  epoch %d  up %s", m.state.Epoch, uptime(time.Since(m.started)))))
+		var counts []string
+		for _, c := range []struct {
+			label    string
+			statuses []string
+		}{
+			{"running", []string{statusStarted}},
+			{"pending", []string{statusPending}},
+			{"queued", []string{statusQueued}},
+			{"done", []string{statusDone}},
+			{"failed", []string{statusFailed, statusTimeout, statusRejected}},
+			{"stopped", []string{statusCancelled, statusInterrupted}},
+		} {
+			if k := m.tally(c.statuses...); k > 0 {
+				counts = append(counts, statusStyle(c.statuses[0]).Render(fmt.Sprintf("%d %s", k, c.label)))
+			}
+		}
+		if len(counts) == 0 {
+			counts = []string{styleDim.Render("no requests yet")}
+		}
+		body = append(body, strings.Join(counts, " "))
+	case panelQueue, panelHistory:
+		items := m.items(p)
+		idW := min(16, max(inner/3, 6))
+		for i := m.top[p]; i < len(items) && len(body) < m.rows[p]; i++ {
+			j := items[i]
+			cmd := strings.Join(strings.Fields(j.Cmd), " ")
+			if j.Bg {
+				cmd = "[bg] " + cmd
+			}
+			icon := statusIcon(j.Status)
+			line := fit(icon+" "+fit(j.ID, idW)+" "+fit(cmd, inner-2-idW-1-8)+fmt.Sprintf("%8s", jobDuration(j)), inner)
+			if i != cur {
+				line = statusStyle(j.Status).Render(icon) + line[len(icon):]
+			}
+			body = append(body, mark(line, i == cur))
+		}
+		if len(items) == 0 {
+			empty := map[int]string{panelQueue: "nothing waiting or running", panelHistory: "nothing finished yet"}[p]
+			if m.filter != "" {
+				empty = "nothing matches the filter"
+			}
+			body = append(body, styleDim.Render(empty))
+		}
+	case panelEvents:
+		rows := m.eventRows()
+		for i := m.top[p]; i < len(rows) && len(body) < m.rows[p]; i++ {
+			line := rows[i]
+			switch {
+			case i == cur:
+			case strings.Contains(line, " ERROR "):
+				line = statusStyle(statusFailed).Render(line)
+			case strings.Contains(line, " WARN "):
+				line = statusStyle(statusPending).Render(line)
+			default:
+				line = styleDim.Render(line)
+			}
+			body = append(body, mark(line, i == cur))
+		}
+		if len(rows) == 0 {
+			body = append(body, styleDim.Render("no events"))
 		}
 	}
-	count("running", statusStyle(statusStarted), statusStarted)
-	count("pending", statusStyle(statusPending), statusPending)
-	count("queued", styleDim, statusQueued)
-	count("done", statusStyle(statusDone), statusDone)
-	count("failed", statusStyle(statusFailed), statusFailed, statusTimeout, statusRejected)
-	count("stopped", statusStyle(statusCancelled), statusCancelled, statusInterrupted)
-
-	tabs := []string{"jobs", "events"}
-	tabs[m.tab] = styleTabOn.Render(tabs[m.tab])
-	up := short(time.Since(m.started))
-	if d := time.Since(m.started); d < time.Minute {
-		up = fmt.Sprintf("%ds", int(d.Seconds()))
+	if m.filter != "" && p != panelStatus {
+		foot = "/" + m.filter + "  " + foot
 	}
-	right := styleDim.Render("  up "+up+"  ") + tabs[0] + styleDim.Render(" | ") + tabs[1] + " "
-	left := strings.Join(parts, "  ") + "  " + styleDim.Render(m.cwd)
-	return fit(left, m.width-lipgloss.Width(right)) + right
+	return box(title, strings.TrimSpace(foot), body, r.w, r.h, on)
 }
 
-func (m *tuiModel) renderJobs() string {
-	leftW, rightW, bodyH := m.panes()
-	innerW, innerH := leftW-2, bodyH-2
-
-	// The list, scrolled so the selection is in view.
-	vis := m.visible()
-	sel, selIdx, ok := m.selected()
-	first := 0
-	if selIdx >= innerH {
-		first = selIdx - innerH + 1
+func (m *tuiModel) mainBox() []string {
+	r := m.mainAt
+	body := []string{styleDim.Render(m.sub)}
+	body = append(body, strings.Split(m.out.View(), "\n")...)
+	var foot []string
+	if m.search != "" {
+		foot = append(foot, "/"+m.search)
 	}
-	idW := min(18, max(innerW/3, 6))
-	var rows []string
-	for i := first; i < len(vis) && len(rows) < innerH; i++ {
-		j := vis[i]
-		dur := jobDuration(j)
-		cmd := strings.Join(strings.Fields(j.Cmd), " ")
-		if j.Bg {
-			cmd = "[bg] " + cmd
-		}
-		cmdW := innerW - 2 - idW - 1 - 8
-		icon := statusIcon(j.Status)
-		line := fit(icon+" "+fit(j.ID, idW)+" "+fit(cmd, cmdW)+fmt.Sprintf("%8s", dur), innerW)
-		if i == selIdx {
-			line = styleSel.Render(line)
-		} else {
-			line = statusStyle(j.Status).Render(icon) + line[len(icon):]
-		}
-		rows = append(rows, line)
+	if strings.HasPrefix(m.outKey, "job|") && !m.follow {
+		foot = append(foot, styleNotice.Render("f follows"))
 	}
-	if len(vis) == 0 {
-		empty := "no requests yet"
-		if m.filter != "" {
-			empty = "nothing matches the filter"
-		}
-		rows = append(rows, styleDim.Render(empty))
+	if m.out.TotalLineCount() > m.out.Height() {
+		foot = append(foot, fmt.Sprintf("%d%%", int(m.out.ScrollPercent()*100)))
 	}
-	leftStyle, rightStyle := styleBoxOn, styleBox
-	if m.focusOutput {
-		leftStyle, rightStyle = styleBox, styleBoxOn
+	title := m.title
+	if m.zoom != zoomNormal {
+		title += styleDim.Render(map[int]string{zoomHalf: "  (half)", zoomFull: "  (full)"}[m.zoom])
 	}
-	left := leftStyle.Width(leftW).Height(bodyH).Render(strings.Join(rows, "\n"))
-
-	// The selected job and its output.
-	rw := rightW - 2
-	title, cmdLine := styleDim.Render("no request selected"), ""
-	if ok {
-		bits := []string{styleBold.Render(sel.ID), statusStyle(sel.Status).Render(sel.Status)}
-		if isFinal(sel.Status) && sel.Kind == "cmd" && sel.Status != statusDone {
-			bits = append(bits, fmt.Sprintf("exit %d", sel.Exit))
-		}
-		if d := jobDuration(sel); d != "" {
-			bits = append(bits, d)
-		}
-		if sel.Bg {
-			bits = append(bits, "background")
-		}
-		if !m.follow {
-			bits = append(bits, styleNotice.Render("scrolled (f to follow)"))
-		}
-		title = strings.Join(bits, styleDim.Render(" · "))
-		cmdLine = styleDim.Render("$ " + strings.Join(strings.Fields(sel.Cmd), " "))
-	}
-	right := rightStyle.Width(rightW).Height(bodyH).Render(fit(title, rw) + "\n" + fit(cmdLine, rw) + "\n" + m.out.View())
-	return lipgloss.JoinHorizontal(lipgloss.Top, left, right)
+	return box(title, strings.Join(foot, "  "), body, r.w, r.h, m.inMain)
 }
 
-func (m *tuiModel) renderNote() string {
+// bottomLine is one line with four uses: what is being typed, a note, a key
+// sequence in progress, or the keys that apply right now.
+func (m *tuiModel) bottomLine() string {
+	W := m.width
 	switch {
-	case m.help:
-		return fit(styleNotice.Render("press any key to close the help"), m.width)
-	case m.confirm == "quit":
-		return fit(styleWarn.Render(fmt.Sprintf("%d running; they will be interrupted. Quit? y/n", m.count(statusStarted))), m.width)
-	case m.confirm == "clean":
-		busy := m.count(statusStarted, statusQueued, statusPending)
-		text := "Archive the queue and start fresh? y/n"
-		if busy > 0 {
-			text = fmt.Sprintf("Cancel %d unfinished and archive the queue? y/n", busy)
-		}
-		return fit(styleWarn.Render(text), m.width)
-	case m.typing:
-		return fit(m.input.View(), m.width)
+	case m.mode != modeKeys:
+		return fit(m.input.View(), W)
 	case m.note != "" && time.Now().Before(m.noteUntil):
-		return fit(styleNotice.Render(m.note), m.width)
-	case m.filter != "":
-		return fit(styleDim.Render("filter: ")+m.filter+styleDim.Render("  (esc clears)"), m.width)
-	case m.count(statusPending) > 0:
-		return fit(styleNotice.Render(fmt.Sprintf("%d waiting for approval: y runs, n rejects", m.count(statusPending))), m.width)
+		return fit(styleNotice.Render(m.note), W)
 	}
-	return fit("", m.width)
-}
-
-func (m *tuiModel) renderKeys() string {
-	keys := [][2]string{{"↑↓", "select"}, {"enter", "output"}, {"c", "cancel"}, {"r", "re-run"}, {"/", "filter"}, {"a", "approval"}, {"p", "pause"}, {"C", "clean"}, {"tab", "events"}, {"?", "help"}, {"q", "quit"}}
-	if m.focusOutput {
-		keys = [][2]string{{"↑↓ pgup pgdn", "scroll"}, {"g/G", "top/end"}, {"f", "follow"}, {"esc", "back"}, {"?", "help"}, {"q", "quit"}}
+	// Like vim's showcmd: the count and the half-typed sequence, on the right.
+	right := ""
+	if m.count > 0 || m.pending != "" {
+		if m.count > 0 {
+			right = fmt.Sprint(m.count)
+		}
+		right = " " + right + m.pending + " "
 	}
 	var parts []string
-	for _, k := range keys {
-		parts = append(parts, styleKey.Render(k[0])+" "+styleDim.Render(k[1]))
+	if m.popup == nil {
+		// The keys that must not be cut off stay at the right end.
+		var last []string
+		for _, b := range m.barKeys() {
+			desc := b.desc
+			if b.short != "" {
+				desc = b.short
+			}
+			part := styleKey.Render(b.label) + " " + styleDim.Render(desc)
+			if b.last {
+				last = append(last, part)
+			} else {
+				parts = append(parts, part)
+			}
+		}
+		right = "  " + strings.Join(last, "  ") + " " + right
+	} else if m.popup.menu {
+		parts = []string{styleKey.Render("enter") + " " + styleDim.Render("run"), styleKey.Render("/") + " " + styleDim.Render("filter"), styleKey.Render("esc") + " " + styleDim.Render("close")}
+	} else {
+		parts = []string{styleKey.Render("enter") + " " + styleDim.Render("yes"), styleKey.Render("esc") + " " + styleDim.Render("no")}
 	}
-	return fit(strings.Join(parts, "  "), m.width)
+	return fit(" "+strings.Join(parts, "  "), W-lipgloss.Width(right)) + right
 }
 
-const helpText = `Requests
-  ↑ ↓  j k      select a request         g G   first, last
-  enter         read its output          esc   back to the list
-  c             cancel it (running or waiting)
-  r             run its command again, under a new id
-  /             filter by id, command or status
-Output
-  pgup pgdn     scroll                   f     follow the end again
-Approval
-  a             switch approval mode on or off
-  y  n          run or reject the request that is waiting
-Queue
-  p             pause: start nothing new until pressed again
-  C             clean: archive everything and start fresh
-Other
-  tab           events (the daemon's log)
-  q  ctrl+c     quit; commands still running are interrupted`
-
-func (m *tuiModel) renderHelp(h int) string {
-	lines := strings.Split(helpText, "\n")
-	if len(lines) > h-2 {
-		lines = lines[:h-2]
+// overlay draws the popup over the middle of the screen.
+func (m *tuiModel) overlay(screen []string) []string {
+	W, H := m.width, m.height-1
+	p := m.popup
+	var body []string
+	title, foot := styleEdgeOn.Render(p.title), ""
+	pw := 0
+	if p.menu {
+		rows := m.menuRows()
+		p.cur = max(0, min(len(rows)-1, p.cur))
+		shown := max(1, min(len(rows), H-4))
+		first := max(0, min(p.cur-shown/2, len(rows)-shown))
+		pw = min(W-4, 64)
+		for i := first; i < first+shown && i < len(rows); i++ {
+			label, desc := " "+fit(rows[i].label, 9)+" ", fit(rows[i].desc, pw-2-11)
+			if i == p.cur {
+				body = append(body, styleSel.Render(label+desc))
+			} else {
+				body = append(body, styleKey.Render(label)+desc)
+			}
+		}
+		if len(rows) == 0 {
+			body = append(body, styleDim.Render(" no key matches"))
+		}
+		foot = fmt.Sprintf("%d of %d", p.cur+1, len(rows))
+		if p.query != "" {
+			foot = "/" + p.query + "  " + foot
+		}
+	} else {
+		for _, l := range p.lines {
+			pw = max(pw, lipgloss.Width(l)+4)
+			body = append(body, " "+l)
+		}
+		pw = max(min(pw, W-4), min(34, W-4))
+		foot = "enter yes · esc no"
 	}
-	for i := range lines {
-		lines[i] = fit(lines[i], m.width-4)
+	ph := min(len(body)+2, H)
+	lines := box(title, foot, body, pw, ph, true)
+	x, y := (W-pw)/2, max((H-ph)/2, 0)
+	for i, l := range lines {
+		row := screen[y+i]
+		screen[y+i] = ansi.Cut(row, 0, x) + "\x1b[0m" + l + "\x1b[0m" + ansi.Cut(row, x+pw, W)
 	}
-	return styleBoxOn.Width(m.width).Height(h).Padding(0, 1).Render(strings.Join(lines, "\n"))
+	return screen
 }

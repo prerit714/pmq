@@ -73,24 +73,92 @@ repo's `.gitignore`.
 
 ## The TUI
 
-In a terminal, `pmq` shows what it is doing instead of a log: the requests with their
-state on the left, the live output of the selected one on the right, and the daemon's
-events on a second tab.
+In a terminal, `pmq` shows what it is doing instead of a log. It is laid out like
+lazygit and its keys follow vim.
 
-| key            | does                                                          |
-|----------------|---------------------------------------------------------------|
-| `↑` `↓` `j` `k` | select a request; `g` and `G` jump to the first and the last |
-| `enter`        | read the output (`pgup`/`pgdn` scroll, `f` follows the end, `esc` goes back) |
-| `c`            | cancel the selected request, running or waiting               |
-| `r`            | run its command again, under a new id                         |
-| `/`            | filter by id, command or status; `esc` clears                 |
-| `a`            | switch approval mode on or off                                |
-| `y` `n`        | run or reject the request that is waiting for approval        |
-| `p`            | pause: nothing new starts until pressed again                 |
-| `C`            | clean: archive everything and start fresh                     |
-| `tab`          | switch between requests and events                            |
-| `?`            | help                                                          |
-| `q` `ctrl+c`   | quit; commands still running are interrupted                  |
+```
+╭─[1] Status────────────────────╮╭─build-1 · failed · exit 2 · 1.2s────────────────╮
+│● serving  epoch 0  up 4m      ││$ go build ./...                                 │
+│1 running 1 pending 2 done     ││compiling                                        │
+╰───────────────────────────────╯│linking                                          │
+╭─[2] Queue─────────────────────╮│error: undefined foo                             │
+│▶ dev        npm run dev    12s││                                                 │
+│? deploy     kubectl apply …   ││                                                 │
+╰────────────────────────1 of 2─╯│                                                 │
+╭─[3] History───────────────────╮│                                                 │
+│✗ build-1    go build ./…  1.2s││                                                 │
+│✓ lint-1     golangci-li…  3.4s││                                                 │
+╰────────────────────────1 of 2─╯│                                                 │
+╭─[4] Events────────────────────╮│                                                 │
+│12:00:00 INFO  command_done   …││                                                 │
+╰────────────────────────1 of 1─╯╰─────────────────────────────────────────────────╯
+ r run again  y yank  enter view  1-4 panel  / filter  : command      ? keys  q quit
+```
+
+Four panels on the left, a main view on the right for whatever is selected:
+
+- **Status**: the daemon. The main view shows its folder, shell, limits and modes.
+- **Queue**: requests that are running, queued or waiting for approval, oldest first.
+- **History**: finished requests, the latest first. The main view shows the output.
+- **Events**: the daemon's log. The main view shows the selected line in full.
+
+The bottom line lists the keys that apply to what is selected; `?` lists all of them,
+and in that list `/` filters and `enter` runs the selected one.
+
+| key | does |
+|-----|------|
+| `1` `2` `3` `4` | jump to a panel |
+| `h` `l` `←` `→` `tab` `shift+tab` | previous and next panel |
+| `enter` | focus the main view; `esc` goes back |
+| `j` `k` `↓` `↑` | move the selection, or scroll when the main view is focused |
+| `gg` `G` `<` `>` | first and last |
+| `ctrl+f` `ctrl+b` `pgdn` `pgup` | a page down and up |
+| `ctrl+d` `ctrl+u` | scroll the main view half a page, from any panel |
+| `H` `M` `L` | top, middle and bottom of the rows shown |
+| `/` | in a panel: filter by id, command or status. In the main view: search the text |
+| `n` `N` | next and previous match of the search |
+| `esc` | clear the filter, then the search, then the zoom |
+| `space` | run the request that is waiting for approval |
+| `d` | reject a request that is waiting for approval; cancel one that is queued or running |
+| `r` | run the command again, under a new id |
+| `yy` `yi` `yo` | copy the command, the id, the output |
+| `f` | follow the end of the output, or stop following |
+| `a` | switch approval mode on or off |
+| `p` | pause: nothing new starts until pressed again |
+| `C` | clean: archive everything and start fresh |
+| `+` `_` | zoom the focused view: normal, half the window, all of it |
+| `:` | command line |
+| `?` | keys |
+| `q` `ctrl+c` | quit; commands still running are interrupted |
+
+Rejecting, cancelling, cleaning, and quitting while commands run ask first: `enter`
+confirms, `esc` does not.
+
+A number before a motion repeats it or names a row: `5j`, `8k`, `50G`. Because `1` to `4`
+are the panels, such a number has to start with `5` to `9`; `:12` goes to row 12.
+
+The command line takes:
+
+```
+:run COMMAND     queue COMMAND (also :!COMMAND)
+:bg COMMAND      start COMMAND in the background
+:cancel ID       cancel a request by id
+:clean           archive everything and start fresh; :clean! cancels what is unfinished first
+:pause  :resume
+:approve on|off
+:N               go to row N
+:q               quit; :q! does not ask
+```
+
+The mouse works too: a click selects a row or focuses a view, the wheel scrolls what is
+under it. While pmq has the mouse, most terminals select text only with `shift` held.
+
+Copying goes through the terminal (an escape sequence called OSC 52). Windows Terminal,
+WezTerm and kitty support it; some terminals need a setting, and tmux needs
+`set -g set-clipboard on`. In a terminal without it nothing is copied, and pmq cannot tell.
+
+In a window narrower than 80 columns the main view moves below the panels, and in a very
+small one only the focused view is shown.
 
 Without a terminal, or with `-no-tui`, pmq prints its log instead: readable and coloured
 on a terminal, JSON when piped (`-log-format auto|pretty|json`).
