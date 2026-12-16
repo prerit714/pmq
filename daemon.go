@@ -75,6 +75,7 @@ type Result struct {
 // Timeout; Poll and MaxOutput are fields so that tests can shrink them.
 type Config struct {
 	Dir       string        // holds the inbox, the outbox and the log
+	Shell     string        // sh, bash, powershell, pwsh or cmd; "" = platform default
 	Timeout   time.Duration // per command
 	Poll      time.Duration // inbox check interval
 	MaxOutput int           // bytes of output kept per command
@@ -259,19 +260,24 @@ func (d *daemon) execute(ctx context.Context, req Request) error {
 	defer cancel()
 
 	out := &cappedBuffer{max: d.cfg.MaxOutput}
-	cmd := shellCommand(cmdCtx, req.Cmd) // proc_unix.go / proc_windows.go
-	cmd.Stdout = out
-	cmd.Stderr = out
-	// If the command leaves a background child holding its output pipe, do
-	// not wait for that child: give up 2s after the shell itself has exited.
-	cmd.WaitDelay = 2 * time.Second
-
-	runErr := cmd.Run()
-
-	res := Result{ID: req.ID, Exit: -1, Truncated: out.truncated}
-	if cmd.ProcessState != nil {
-		res.Exit = cmd.ProcessState.ExitCode()
+	shell := d.cfg.Shell
+	if shell == "" {
+		shell = defaultShell()
 	}
+	res := Result{ID: req.ID, Exit: -1}
+	cmd, runErr := newCommand(cmdCtx, shell, req.Cmd) // proc_unix.go / proc_windows.go
+	if runErr == nil {
+		cmd.Stdout = out
+		cmd.Stderr = out
+		// If the command leaves a background child holding its output pipe, do
+		// not wait for that child: give up 2s after the shell itself has exited.
+		cmd.WaitDelay = 2 * time.Second
+		runErr = cmd.Run()
+		if cmd.ProcessState != nil {
+			res.Exit = cmd.ProcessState.ExitCode()
+		}
+	}
+	res.Truncated = out.truncated
 	// A clean exit wins even if a timeout or Ctrl-C raced with it: the
 	// command did complete. Otherwise the daemon's own shutdown explains a
 	// kill before the per-command timeout does.

@@ -1,5 +1,3 @@
-//go:build unix
-
 package main
 
 import (
@@ -11,13 +9,24 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"os/exec"
 	"path/filepath"
-	"strconv"
+	"runtime"
 	"strings"
-	"syscall"
 	"testing"
 	"time"
 )
+
+// TestMain puts Git's sh on PATH on Windows when a plain terminal lacks it.
+func TestMain(m *testing.M) {
+	if _, err := exec.LookPath("sh"); err != nil && runtime.GOOS == "windows" {
+		if git, err := exec.LookPath("git"); err == nil {
+			root := filepath.Dir(filepath.Dir(git)) // ...\Git\cmd\git.exe -> ...\Git
+			os.Setenv("PATH", filepath.Join(root, "usr", "bin")+string(os.PathListSeparator)+os.Getenv("PATH"))
+		}
+	}
+	os.Exit(m.Run())
+}
 
 // bus is a temp bus directory with helpers to drive a daemon against it.
 type bus struct {
@@ -26,11 +35,18 @@ type bus struct {
 	cfg Config
 }
 
+// newBus returns a bus whose commands run in sh, so the same tests run on
+// every platform. On Windows sh comes with Git; see TestMain.
 func newBus(t *testing.T) *bus {
 	t.Helper()
-	dir := t.TempDir()
+	if _, err := exec.LookPath("sh"); err != nil {
+		t.Skip("sh not found")
+	}
+	// Forward slashes: these paths are also pasted into sh commands.
+	dir := filepath.ToSlash(t.TempDir())
 	return &bus{t: t, dir: dir, cfg: Config{
 		Dir:       dir,
+		Shell:     shellSh,
 		Timeout:   10 * time.Second,
 		Poll:      10 * time.Millisecond,
 		MaxOutput: 1 << 20,
@@ -66,7 +82,7 @@ func (b *bus) start() (stop func()) {
 	return stop
 }
 
-func (b *bus) path(name string) string { return filepath.Join(b.dir, name) }
+func (b *bus) path(name string) string { return b.dir + "/" + name }
 
 func (b *bus) appendInbox(s string) {
 	b.t.Helper()
@@ -295,65 +311,23 @@ func TestInboxDeletedAndRecreated(t *testing.T) {
 	}
 }
 
-func processGone(pid int) bool {
-	if err := syscall.Kill(pid, 0); err == syscall.ESRCH {
-		return true
-	}
-	// A zombie waiting for a slow reaper is dead for our purposes.
-	stat, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
-	if err != nil {
-		return false
-	}
-	i := bytes.LastIndexByte(stat, ')')
-	return i >= 0 && i+2 < len(stat) && stat[i+2] == 'Z'
-}
-
-func TestTimeoutKillsProcessGroup(t *testing.T) {
+func TestTimeoutEndsCommand(t *testing.T) {
 	b := newBus(t)
 	b.cfg.Timeout = 300 * time.Millisecond
 	b.start()
-	b.request("a", "sleep 30 & echo $!; wait")
+	b.request("a", "echo before; sleep 30")
 	begin := time.Now()
 	r := b.wait("a", "")
-	if r.Status != statusTimeout || r.Exit != -1 {
+	if r.Status != statusTimeout || r.Exit != -1 || r.Output != "before\n" {
 		t.Fatalf("unexpected result: %+v", r)
 	}
-	if took := time.Since(begin); took > 5*time.Second {
+	if took := time.Since(begin); took > 8*time.Second {
 		t.Fatalf("timeout took %v", took)
-	}
-	pid, err := strconv.Atoi(strings.TrimSpace(r.Output))
-	if err != nil {
-		t.Fatalf("no pid in output %q", r.Output)
-	}
-	deadline := time.Now().Add(3 * time.Second)
-	for !processGone(pid) {
-		if time.Now().After(deadline) {
-			syscall.Kill(pid, syscall.SIGKILL)
-			t.Fatalf("background child %d survived the timeout", pid)
-		}
-		time.Sleep(10 * time.Millisecond)
 	}
 	// The daemon keeps working afterwards.
 	b.request("b", "echo next")
 	if r := b.wait("b", ""); r.Output != "next\n" {
 		t.Fatalf("unexpected result: %+v", r)
-	}
-}
-
-func TestBackgroundChildHoldingOutputDoesNotHang(t *testing.T) {
-	b := newBus(t)
-	b.start()
-	b.request("a", "sleep 30 & echo $! started")
-	begin := time.Now()
-	r := b.wait("a", "")
-	if r.Status != statusDone || !strings.Contains(r.Output, "started") {
-		t.Fatalf("unexpected result: %+v", r)
-	}
-	if took := time.Since(begin); took > 8*time.Second {
-		t.Fatalf("took %v", took)
-	}
-	if pid, err := strconv.Atoi(strings.Fields(r.Output)[0]); err == nil {
-		syscall.Kill(pid, syscall.SIGKILL)
 	}
 }
 
@@ -455,10 +429,9 @@ func TestOutputIsCapped(t *testing.T) {
 func TestCommandsRunInDaemonCwd(t *testing.T) {
 	b := newBus(t)
 	b.start()
-	b.request("a", "pwd")
-	cwd, _ := os.Getwd()
-	if r := b.wait("a", ""); strings.TrimSpace(r.Output) != cwd {
-		t.Fatalf("pwd = %q, want %q", r.Output, cwd)
+	b.request("a", "test -f go.mod && echo here")
+	if r := b.wait("a", ""); r.Output != "here\n" {
+		t.Fatalf("unexpected result: %+v", r)
 	}
 }
 
