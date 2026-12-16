@@ -7,6 +7,7 @@ import (
 	_ "embed"
 	"flag"
 	"fmt"
+	"log/slog"
 	"os"
 	"os/signal"
 	"syscall"
@@ -36,7 +37,7 @@ func main() {
 		os.Exit(2)
 	}
 
-	logger, logFile, err := newLogger(*dir, os.Stderr)
+	logger, logFile, err := newLogger(*dir, slog.NewJSONHandler(os.Stderr, nil))
 	if err != nil {
 		fmt.Fprintln(os.Stderr, "pmq:", err)
 		os.Exit(1)
@@ -47,11 +48,9 @@ func main() {
 	defer stop()
 
 	err = Run(ctx, Config{
-		Dir:       *dir,
-		Timeout:   *timeout,
-		Poll:      250 * time.Millisecond,
-		MaxOutput: 1 << 20,
-		Log:       logger,
+		Dir:     *dir,
+		Timeout: *timeout,
+		Log:     logger,
 	})
 	if err != nil {
 		logger.Error("daemon_stop", "reason", err.Error())

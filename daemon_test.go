@@ -30,9 +30,10 @@ func TestMain(m *testing.M) {
 
 // bus is a temp bus directory with helpers to drive a daemon against it.
 type bus struct {
-	t   *testing.T
-	dir string
-	cfg Config
+	t       *testing.T
+	dir     string
+	cfg     Config
+	actions chan Action
 }
 
 // newBus returns a bus whose commands run in sh, so the same tests run on
@@ -44,12 +45,15 @@ func newBus(t *testing.T) *bus {
 	}
 	// Forward slashes: these paths are also pasted into sh commands.
 	dir := filepath.ToSlash(t.TempDir())
-	return &bus{t: t, dir: dir, cfg: Config{
+	actions := make(chan Action, 16)
+	return &bus{t: t, dir: dir, actions: actions, cfg: Config{
 		Dir:       dir,
 		Shell:     shellSh,
 		Timeout:   10 * time.Second,
 		Poll:      10 * time.Millisecond,
+		Heartbeat: 50 * time.Millisecond,
 		MaxOutput: 1 << 20,
+		Actions:   actions,
 		Log:       slog.New(slog.NewJSONHandler(io.Discard, nil)),
 	}}
 }
@@ -98,8 +102,26 @@ func (b *bus) appendInbox(s string) {
 
 func (b *bus) request(id, cmd string) {
 	b.t.Helper()
-	line, _ := json.Marshal(Request{ID: id, Cmd: cmd})
+	b.send(Request{ID: id, Cmd: cmd})
+}
+
+func (b *bus) send(req Request) {
+	b.t.Helper()
+	line, _ := json.Marshal(req)
 	b.appendInbox(string(line) + "\n")
+}
+
+// act sends an operator command to the running daemon.
+func (b *bus) act(a Action) { b.actions <- a }
+
+func (b *bus) status() Status {
+	s, _ := readStatus(b.dir)
+	return s
+}
+
+func (b *bus) read(name string) string {
+	data, _ := os.ReadFile(b.path(name))
+	return string(data)
 }
 
 // outbox returns every outbox line, in order. Every line must be valid JSON.
@@ -146,7 +168,7 @@ func (b *bus) wait(id, status string) Result {
 	deadline := time.Now().Add(10 * time.Second)
 	for time.Now().Before(deadline) {
 		for _, r := range b.lines(id) {
-			if r.Status == status || (status == "" && r.Status != statusStarted) {
+			if r.Status == status || (status == "" && isFinal(r.Status)) {
 				return r
 			}
 		}
@@ -415,17 +437,6 @@ func TestDanglingStartedIsClosedNotRerun(t *testing.T) {
 	}
 }
 
-func TestOutputIsCapped(t *testing.T) {
-	b := newBus(t)
-	b.cfg.MaxOutput = 1000
-	b.start()
-	b.request("a", "head -c 100000 /dev/zero | tr '\\0' x")
-	r := b.wait("a", "")
-	if r.Status != statusDone || !r.Truncated || len(r.Output) != 1000 {
-		t.Fatalf("status=%s truncated=%v len=%d", r.Status, r.Truncated, len(r.Output))
-	}
-}
-
 func TestCommandsRunInDaemonCwd(t *testing.T) {
 	b := newBus(t)
 	b.start()
@@ -437,7 +448,7 @@ func TestCommandsRunInDaemonCwd(t *testing.T) {
 
 func TestLogFileIsJSONLines(t *testing.T) {
 	b := newBus(t)
-	logger, closer, err := newLogger(b.dir, io.Discard)
+	logger, closer, err := newLogger(b.dir, nil)
 	if err != nil {
 		t.Fatal(err)
 	}

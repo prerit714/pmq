@@ -146,3 +146,48 @@ func TestCmdShell(t *testing.T) {
 		t.Fatalf("unexpected result: %+v", r)
 	}
 }
+
+func waitImageGone(t *testing.T, image string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for imageRunning(image) {
+		if time.Now().After(deadline) {
+			exec.Command("taskkill", "/F", "/IM", image).Run()
+			t.Fatalf("%s survived", image)
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+}
+
+// A child detached with Start-Process is outside the process tree, so only
+// the Job Object can reach it.
+func TestDetachedChildDiesWhenCommandIsKilled(t *testing.T) {
+	if imageRunning("PING.EXE") {
+		t.Skip("another ping.exe is running; cannot tell them apart")
+	}
+	b := newPSBus(t)
+	b.start()
+	b.send(Request{ID: "a", Timeout: "4s", Cmd: "Start-Process ping -ArgumentList '-n 900 127.0.0.1' -WindowStyle Hidden; 'begun'; Start-Sleep 60"})
+	if r := b.wait("a", ""); r.Status != statusTimeout {
+		t.Fatalf("unexpected result: %+v", r)
+	}
+	waitImageGone(t, "PING.EXE")
+}
+
+func TestDetachedChildSurvivesNormalEnd(t *testing.T) {
+	if imageRunning("PING.EXE") {
+		t.Skip("another ping.exe is running; cannot tell them apart")
+	}
+	b := newPSBus(t)
+	b.start()
+	b.request("a", "Start-Process ping -ArgumentList '-n 900 127.0.0.1' -WindowStyle Hidden; 'begun'")
+	if r := b.wait("a", ""); r.Status != statusDone {
+		t.Fatalf("unexpected result: %+v", r)
+	}
+	time.Sleep(500 * time.Millisecond)
+	alive := imageRunning("PING.EXE")
+	exec.Command("taskkill", "/F", "/IM", "PING.EXE").Run()
+	if !alive {
+		t.Fatal("a detached child was killed although the command ended normally")
+	}
+}
