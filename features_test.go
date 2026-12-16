@@ -146,8 +146,9 @@ func TestHostileIDStaysInsideJobsDir(t *testing.T) {
 func TestStatusFile(t *testing.T) {
 	b := newBus(t)
 	stop := b.start()
-	b.request("a", "sleep 1")
+	b.request("a", "sleep 3")
 	b.wait("a", statusStarted)
+	b.settle()
 	first := b.status()
 	cwd, _ := os.Getwd()
 	if first.State != "running" || first.PID != os.Getpid() || first.Version != version || first.OS == "" ||
