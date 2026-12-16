@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"os"
 	"os/exec"
 	"syscall"
 )
@@ -32,3 +33,6 @@ func (c *command) start() error { return c.Start() }
 // release is called after Wait. Processes the command left in the background
 // keep running, as they do after any shell command.
 func (c *command) release() {}
+
+// enableANSI reports whether f understands ANSI colour codes.
+func enableANSI(f *os.File) bool { return os.Getenv("TERM") != "dumb" }

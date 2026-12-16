@@ -3,8 +3,10 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -600,5 +602,21 @@ func TestLogFileRotates(t *testing.T) {
 	cur, old := mustRead(t, path), mustRead(t, path+".1")
 	if len(cur) != 40 || len(old) != 80 {
 		t.Fatalf("current %d bytes, previous %d bytes", len(cur), len(old))
+	}
+}
+
+func TestPrettyLogLine(t *testing.T) {
+	var plain, coloured strings.Builder
+	for w, color := range map[*strings.Builder]bool{&plain: false, &coloured: true} {
+		log := slog.New(newPrettyHandler(w, color))
+		log.Info("command_done", "id", "t 1", "status", statusFailed, "exit", 3, "empty", "")
+		log.Debug("hidden")
+	}
+	line := plain.String()
+	if !regexp.MustCompile(`^\d\d:\d\d:\d\d INFO  command_done   id="t 1" status=failed exit=3\n$`).MatchString(line) {
+		t.Fatalf("plain line: %q", line)
+	}
+	if c := coloured.String(); !strings.Contains(c, ansiRed+"failed"+ansiReset) || strings.Contains(plain.String(), "\x1b") {
+		t.Fatalf("coloured line: %q", c)
 	}
 }

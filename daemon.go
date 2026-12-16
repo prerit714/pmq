@@ -176,7 +176,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return err
 	}
 	f.Close()
-	os.WriteFile(filepath.Join(d.dir, helperName), []byte(helperScript), 0o755)
+	os.WriteFile(filepath.Join(d.dir, helperName), helperScript, 0o755)
 
 	if err := d.openOutbox(); err != nil {
 		return err
@@ -698,38 +698,14 @@ func (d *daemon) cleanRequest(req Request) error {
 // clean archives (or deletes) the inbox, the outbox and the job files and
 // starts a new epoch, in which ids may be used again.
 func (d *daemon) clean(req Request) error {
-	dest, rel := "", ""
-	if !req.Purge {
-		rel = archiveName + "/" + time.Now().UTC().Format("20060102T150405Z") + fmt.Sprintf("-epoch%d", d.epoch)
-		dest = filepath.Join(d.dir, filepath.FromSlash(rel))
-		if err := os.MkdirAll(dest, 0o755); err != nil {
-			return d.control(req, "clean", false, "not cleaned: "+err.Error())
-		}
-	}
-	jobsPath := filepath.Join(d.dir, jobsDirName)
 	d.outbox.Close()
-	if dest != "" {
-		// The inbox is copied and emptied in place, so a caller that holds it
-		// open keeps appending to the same file.
-		copyFile(d.inbox, filepath.Join(dest, inboxName))
-		if os.Rename(d.outboxPath(), filepath.Join(dest, outboxName)) != nil {
-			copyFile(d.outboxPath(), filepath.Join(dest, outboxName))
-		}
-		if os.Rename(jobsPath, filepath.Join(dest, jobsDirName)) != nil {
-			os.RemoveAll(jobsPath)
-		}
-	} else {
-		os.RemoveAll(jobsPath)
-	}
-	os.Truncate(d.inbox, 0)
-	os.Remove(d.outboxPath())
-	os.Truncate(d.outboxPath(), 0) // if it could not be removed
-	if err := os.MkdirAll(jobsPath, 0o755); err != nil {
-		return err
-	}
+	rel, cleanErr := archiveQueue(d.dir, d.epoch, req.Purge)
 	var err error
 	if d.outbox, err = os.OpenFile(d.outboxPath(), os.O_APPEND|os.O_CREATE|os.O_WRONLY, 0o644); err != nil {
 		return err
+	}
+	if cleanErr != nil {
+		return d.control(req, "clean", false, "not cleaned: "+cleanErr.Error())
 	}
 	d.reset()
 	d.epoch++
@@ -740,6 +716,41 @@ func (d *daemon) clean(req Request) error {
 	d.log.Info("clean", "id", req.ID, "epoch", d.epoch, "archive", rel)
 	d.emit(Event{Kind: "clean"})
 	return d.control(req, "clean", true, msg)
+}
+
+// archiveQueue moves the inbox, the outbox and the job files of dir into a
+// new folder under archive/ (or deletes them, with purge) and leaves an empty
+// queue behind. It returns the archive folder, relative to dir. Nothing may
+// have the outbox open for writing.
+func archiveQueue(dir string, epoch int, purge bool) (string, error) {
+	inbox, outbox, jobs := filepath.Join(dir, inboxName), filepath.Join(dir, outboxName), filepath.Join(dir, jobsDirName)
+	rel := ""
+	if !purge {
+		rel = archiveName + "/" + time.Now().UTC().Format("20060102T150405Z") + fmt.Sprintf("-epoch%d", epoch)
+		dest := filepath.Join(dir, filepath.FromSlash(rel))
+		if err := os.MkdirAll(dest, 0o755); err != nil {
+			return "", err
+		}
+		// The inbox is copied and emptied in place, so a caller that holds it
+		// open keeps appending to the same file.
+		if err := copyFile(inbox, filepath.Join(dest, inboxName)); err != nil {
+			return "", err
+		}
+		if os.Rename(outbox, filepath.Join(dest, outboxName)) != nil {
+			if err := copyFile(outbox, filepath.Join(dest, outboxName)); err != nil {
+				return "", err
+			}
+		}
+		os.Rename(jobs, filepath.Join(dest, jobsDirName))
+	}
+	os.RemoveAll(jobs)
+	if err := os.Truncate(inbox, 0); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return "", err
+	}
+	if os.Remove(outbox) != nil {
+		os.Truncate(outbox, 0) // held open by a reader: empty it instead
+	}
+	return rel, os.MkdirAll(jobs, 0o755)
 }
 
 // act carries out an operator's command.
