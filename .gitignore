@@ -3,3 +3,4 @@
 .pmq/
 /cmdbus.exe
 .cmdbus/
+*.exe~

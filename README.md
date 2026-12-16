@@ -1,5 +1,7 @@
 # pmq
 
+[![ci](https://github.com/prerit714/pmq/actions/workflows/ci.yml/badge.svg)](https://github.com/prerit714/pmq/actions/workflows/ci.yml)
+
 Run commands on your host machine from a sandbox that can only touch files.
 
 AI desktop apps (Claude, ChatGPT, …) work on your repository inside a Linux sandbox. The
@@ -27,8 +29,17 @@ network, no background service.
 
 ## Install
 
-The install scripts clone this repository, build the binary and add it to your user PATH.
-They need `git` and Go 1.26+.
+With Go 1.26 or later:
+
+```sh
+go install github.com/prerit714/pmq@latest
+```
+
+That puts `pmq` in `$(go env GOPATH)/bin` (usually `~/go/bin`), which has to be on your
+PATH.
+
+Or use an install script. It clones this repository, builds the binary and adds it to
+your user PATH. It needs `git` and Go 1.26+.
 
 Linux / macOS:
 
@@ -219,9 +230,9 @@ backtick, brackets or a newline).
 
 ### Starting fresh
 
-`pmq clean` (or `C` or `:clean` in the TUI, or a `clean` request) moves the inbox, the outbox and the
-job files into `.pmq/archive/<time>-epoch<n>/` and leaves an empty queue. `-purge` deletes
-them instead. It refuses while requests are running or waiting unless given `-force`,
+`pmq clean` (or `C` or `:clean` in the TUI, or a `clean` request) moves the inbox, the
+outbox and the job files into `.pmq/archive/<time>-epoch<n>/` and leaves an empty queue.
+`-purge` deletes them instead. It refuses while requests are running or waiting unless given `-force`,
 which cancels them first. It also works when no daemon is running.
 
 Each clean starts a new *epoch*: ids used before may be used again. A caller that appends
@@ -512,3 +523,7 @@ the two differ.
 | `client.go`, `pmq.sh`, `mcp.go` | the three ways to call the daemon                  |
 | `tui.go`, `tui_view.go`      | the terminal UI: its state, and how it is drawn       |
 | `tui_keys.go`, `tui_cmd.go`  | every key of the TUI in one table; its `:` commands   |
+
+## Licence
+
+MIT; see [LICENSE](LICENSE).
