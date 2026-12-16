@@ -209,8 +209,9 @@ on start. Only one pmq can serve a folder; a second one refuses to start.
 
 ### Approval
 
-With `-approve` (or `a` in the TUI) a command does not run until you approve it: `y` or `n`
-in the TUI, or a `[y/N]` prompt on the terminal with `-no-tui`. A refused request ends
+With `-approve` (or `a` in the TUI) a command does not run until you approve it. In the
+TUI the request waits in the Queue panel with a `?`: `space` runs it, `d` rejects it.
+With `-no-tui` there is a `[y/N]` prompt on the terminal instead. A refused request ends
 with status `rejected` and never starts a process. `-allow "go test,git status"` lets
 commands that begin with one of those prefixes through without asking, unless they
 contain a character that could chain another command (`;`, `&`, `|`, `<`, `>`, `$`, a
@@ -218,14 +219,15 @@ backtick, brackets or a newline).
 
 ### Starting fresh
 
-`pmq clean` (or `C` in the TUI, or a `clean` request) moves the inbox, the outbox and the
+`pmq clean` (or `C` or `:clean` in the TUI, or a `clean` request) moves the inbox, the outbox and the
 job files into `.pmq/archive/<time>-epoch<n>/` and leaves an empty queue. `-purge` deletes
 them instead. It refuses while requests are running or waiting unless given `-force`,
 which cancels them first. It also works when no daemon is running.
 
 Each clean starts a new *epoch*: ids used before may be used again. A caller that appends
 to the inbox at the very moment of a clean can lose that line, so do not clean while
-another caller is active.
+another caller is active. In the TUI, `C` cancels unfinished requests after asking;
+`:clean` refuses while there are any and `:clean!` does not.
 
 ## Giving it to an AI assistant
 
@@ -439,7 +441,7 @@ The heartbeat is refreshed every 2 seconds, also while commands run. After a cle
 ## Logs
 
 Structured JSON, one event per line, appended to `<dir>/pmq.log`. The TUI shows the same
-events on its second tab; without the TUI they are also printed to stderr.
+events in its Events panel; without the TUI they are also printed to stderr.
 
 ```sh
 tail -f .pmq/pmq.log | jq
@@ -493,6 +495,11 @@ cover every guarantee above, the client commands, the helper script, the MCP ser
 the TUI, including one run of the whole program with pipes for a terminal. Run them after
 every change; all of them must pass.
 
+To add a key to the TUI, add one entry to `bindings` in `tui_keys.go`. Key handling, the
+bottom line and the `?` menu all read that table, so nothing else needs to change except
+the table in this document. This document is also what `pmq docs` prints; a test fails if
+the two differ.
+
 | file                         | contents                                              |
 |------------------------------|-------------------------------------------------------|
 | `main.go`                    | subcommands and flags                                 |
@@ -503,4 +510,5 @@ every change; all of them must pass.
 | `proc_unix.go`, `proc_windows.go`, `lock_*.go` | process groups, Job Objects, the lock |
 | `status.go`, `logfmt.go`     | status file, log file, readable log lines             |
 | `client.go`, `pmq.sh`, `mcp.go` | the three ways to call the daemon                  |
-| `tui.go`, `tui_view.go`      | the terminal UI                                       |
+| `tui.go`, `tui_view.go`      | the terminal UI: its state, and how it is drawn       |
+| `tui_keys.go`, `tui_cmd.go`  | every key of the TUI in one table; its `:` commands   |
